@@ -113,8 +113,7 @@
         <el-table-column prop="agentId" label="座席工号" width="110" />
         <el-table-column prop="agentName" label="座席名称" width="110" />
         <el-table-column prop="extension" label="分机号" width="100" />
-        <el-table-column prop="phone" label="呼叫号码" width="130" />
-        <el-table-column prop="callingNumber" label="客户号码" width="140" />
+        <el-table-column prop="callingNumber" label="呼叫号码" width="140" />
         <el-table-column prop="startTime" label="通话开始时间" width="170" />
         <el-table-column prop="endTime" label="通话结束时间" width="170" />
         <el-table-column prop="durationText" label="通话时长" width="100" />
@@ -152,7 +151,7 @@
         <div class="note-meta-item"><span class="note-meta-label">通话 ID</span><span class="note-meta-value">{{ noteDialog.data?.callId }}</span></div>
         <div class="note-meta-item"><span class="note-meta-label">座席</span><span class="note-meta-value">{{ noteDialog.data?.agentName }}（{{ noteDialog.data?.agentId }}）</span></div>
         <div class="note-meta-item"><span class="note-meta-label">分机号</span><span class="note-meta-value">{{ noteDialog.data?.extension }}</span></div>
-        <div class="note-meta-item"><span class="note-meta-label">呼叫号码</span><span class="note-meta-value">{{ noteDialog.data?.phone }}</span></div>
+        <div class="note-meta-item"><span class="note-meta-label">呼叫号码</span><span class="note-meta-value">{{ noteDialog.data?.callingNumber }}</span></div>
         <div class="note-meta-item"><span class="note-meta-label">通话时长</span><span class="note-meta-value">{{ noteDialog.data?.durationText }}</span></div>
         <div class="note-meta-item"><span class="note-meta-label">开始时间</span><span class="note-meta-value">{{ noteDialog.data?.startTime }}</span></div>
         <div class="note-meta-item"><span class="note-meta-label">结束时间</span><span class="note-meta-value">{{ noteDialog.data?.endTime }}</span></div>
@@ -252,8 +251,16 @@
         <div class="note-col">
           <div class="note-col-header">
             <span>{{ noteDialog.type === 'structured' ? '校对结构化催记' : '校对非结构化催记' }}</span>
-            <el-tag v-if="isDirty()" size="small" type="warning" effect="plain">未保存</el-tag>
-            <el-tag v-else-if="savedNote(noteDialog.type) !== null" size="small" type="success" effect="plain">已校对</el-tag>
+            <div class="note-col-header-actions">
+              <el-tag v-if="isDirty()" size="small" type="warning" effect="plain">未保存</el-tag>
+              <el-tag v-else-if="savedNote(noteDialog.type) !== null" size="small" type="success" effect="plain">已校对</el-tag>
+              <el-button
+                link
+                type="primary"
+                :disabled="!noteDialog.editedNote"
+                @click="copyEditedNote"
+              >一键复制</el-button>
+            </div>
           </div>
           <el-input
             v-model="noteDialog.editedNote"
@@ -426,7 +433,7 @@ const filteredList = computed(() => {
     if (appliedFilters.value.agentId && !String(item.agentId || '').toLowerCase().includes(appliedFilters.value.agentId.toLowerCase())) return false
     if (appliedFilters.value.agentName && !String(item.agentName || '').toLowerCase().includes(appliedFilters.value.agentName.toLowerCase())) return false
     if (appliedFilters.value.extension && !String(item.extension || '').toLowerCase().includes(appliedFilters.value.extension.toLowerCase())) return false
-    // 呼叫号码：主叫/分机 与 客户号码 任一命中即可
+    // 呼叫号码筛选：主叫/分机 与 对端呼叫号码 任一命中即可
     if (appliedFilters.value.phone) {
       const kw = appliedFilters.value.phone.toLowerCase()
       const hay = `${item.phone || ''} ${item.callingNumber || ''}`.toLowerCase()
@@ -859,6 +866,35 @@ function handleCancel() {
   handleBeforeClose(() => { noteDialog.value.visible = false })
 }
 
+// 一键复制校对后的催记内容
+async function copyEditedNote() {
+  const text = noteDialog.value.editedNote || ''
+  if (!text.trim()) {
+    ElMessage.warning('没有可复制的催记内容')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制到剪贴板')
+  } catch (e) {
+    // 降级方案：使用传统方式复制（非 HTTPS 环境 navigator.clipboard 不可用）
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    try {
+      document.execCommand('copy')
+      ElMessage.success('已复制到剪贴板')
+    } catch (e2) {
+      ElMessage.error('复制失败，请手动复制')
+    } finally {
+      document.body.removeChild(textarea)
+    }
+  }
+}
+
 async function saveNote() {
   const dlg = noteDialog.value
   if (!dlg.data) return
@@ -954,6 +990,7 @@ onMounted(fetchList)
   font-size: 13px; font-weight: 600; color: var(--va-ink);
   border-bottom: 1px solid var(--va-hairline); letter-spacing: 0.02em;
 }
+.note-col-header-actions { display: flex; align-items: center; gap: 10px; }
 .note-col-body { flex: 1; min-height: 340px; max-height: 420px; overflow-y: auto; padding: 14px; }
 .note-col-body.transcript { white-space: pre-wrap; font-size: 13px; line-height: 1.9; color: var(--va-ink-soft); }
 .note-col-body.readonly { white-space: pre-wrap; font-size: 13px; line-height: 1.9; color: var(--va-ink-soft); background: var(--va-paper-deep); }

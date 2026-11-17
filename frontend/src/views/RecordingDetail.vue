@@ -63,7 +63,7 @@
           <template #header>
             <div class="card-header">
               <span>转写文本</span>
-              <el-button link type="primary" @click="copyText">复制</el-button>
+              <el-button link type="primary" @click="copyText">一键复制</el-button>
             </div>
           </template>
           <div class="transcript-container" v-if="recording?.transcript">
