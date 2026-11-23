@@ -3,7 +3,7 @@
     <div class="login-box">
       <div class="brand">
         <AudioLines :size="26" class="brand-icon" />
-        <h1 class="title">智能语音质检系统</h1>
+        <h1 class="title">智能语音管理系统</h1>
         <p class="subtitle">ASR 转写 · AI 评分 · 催收通话质检平台</p>
       </div>
       <el-form ref="formRef" :model="form" :rules="rules" class="login-form">

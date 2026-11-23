@@ -5,7 +5,7 @@
       <div class="sidebar-header">
         <div class="logo">
           <AudioLines :size="28" class="logo-icon" />
-          <span class="logo-text">语音质检助手</span>
+          <span class="logo-text">语音管理助手</span>
         </div>
       </div>
 
@@ -123,7 +123,7 @@ const pageTitles = {
 
 const pageTitle = computed(() => {
   if (route.path.startsWith('/recordings/')) return '录音详情'
-  return pageTitles[route.path] || '语音质检助手'
+  return pageTitles[route.path] || '语音管理助手'
 })
 
 function handleLogout() {

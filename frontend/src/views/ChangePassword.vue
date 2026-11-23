@@ -3,7 +3,7 @@
     <div class="change-pwd-box">
       <div class="brand">
         <AudioLines :size="26" class="brand-icon" />
-        <h1 class="title">智能语音质检系统</h1>
+        <h1 class="title">智能语音管理系统</h1>
         <p class="subtitle">为了账号安全，请先修改密码再继续</p>
       </div>
 
