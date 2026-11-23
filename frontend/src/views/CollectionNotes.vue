@@ -117,6 +117,27 @@
         <el-table-column prop="startTime" label="通话开始时间" width="170" />
         <el-table-column prop="endTime" label="通话结束时间" width="170" />
         <el-table-column prop="durationText" label="通话时长" width="100" />
+        <el-table-column label="处理状态" width="170">
+          <template #default="{ row }">
+            <el-tooltip placement="top" :disabled="!row.processError">
+              <template #content>
+                <div class="status-tip">
+                  <div>转写：{{ stepStatusText(row.asrStatus) }}</div>
+                  <div>结构化催记：{{ stepStatusText(row.structuredStatus) }}</div>
+                  <div>非结构化催记：{{ stepStatusText(row.unstructuredStatus) }}</div>
+                  <div v-if="row.processError" class="status-tip-error">失败原因：{{ row.processError }}</div>
+                </div>
+              </template>
+              <span class="step-status" :class="row.processStatus">
+                <el-icon v-if="row.processStatus === 'processing'" class="rotating"><Loader /></el-icon>
+                <el-icon v-else-if="row.processStatus === 'done'"><CheckCircle2 /></el-icon>
+                <el-icon v-else-if="row.processStatus.startsWith('failed')"><XCircle /></el-icon>
+                <el-icon v-else><Clock /></el-icon>
+                {{ row.processStatusText }}
+              </span>
+            </el-tooltip>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="280" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="viewStructuredNote(row)">查看结构化催记</el-button>
@@ -293,8 +314,19 @@
 import { ref, computed, reactive, onMounted, onUnmounted, h } from 'vue'
 import { User, Hash, Phone, RotateCcw, RefreshCw, Search, Loader, CheckCircle2, XCircle, Clock } from 'lucide-vue-next'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { now } from '@/utils/timezone'
+import { now, dayRangeBounds } from '@/utils/timezone'
 import api from '@/api'
+
+// 列表「处理状态」列 tooltip 里的单步文案
+const STEP_STATUS_TEXT = {
+  pending: '等待',
+  processing: '处理中',
+  done: '已完成',
+  failed: '失败',
+}
+function stepStatusText(status) {
+  return STEP_STATUS_TEXT[status] || '等待'
+}
 
 // 字段级状态徽标
 const StepStatus = {
@@ -364,37 +396,37 @@ const appliedFilters = ref({
   dateRange: [],
 })
 
-// 时间范围快捷选项 (与导出报告页保持一致)
+// 时间范围快捷选项 (与导出报告页保持一致)；按「整天」给出边界
 const dateRangeShortcuts = [
   {
     text: '近一周',
     value: () => {
-      const end = now().toDate()
-      const start = now().subtract(6, 'day').toDate()
+      const end = now().startOf('day').toDate()
+      const start = now().subtract(6, 'day').startOf('day').toDate()
       return [start, end]
     },
   },
   {
     text: '近一月',
     value: () => {
-      const end = now().toDate()
-      const start = now().subtract(29, 'day').toDate()
+      const end = now().startOf('day').toDate()
+      const start = now().subtract(29, 'day').startOf('day').toDate()
       return [start, end]
     },
   },
   {
     text: '近半年',
     value: () => {
-      const end = now().toDate()
-      const start = now().subtract(179, 'day').toDate()
+      const end = now().startOf('day').toDate()
+      const start = now().subtract(179, 'day').startOf('day').toDate()
       return [start, end]
     },
   },
   {
     text: '近一年',
     value: () => {
-      const end = now().toDate()
-      const start = now().subtract(364, 'day').toDate()
+      const end = now().startOf('day').toDate()
+      const start = now().subtract(364, 'day').startOf('day').toDate()
       return [start, end]
     },
   },
@@ -425,6 +457,13 @@ function mapCallItem(c = {}) {
     endTime: c.endTime ?? c.end_time,
     durationSec: c.durationSec ?? c.duration_sec,
     durationText: c.durationText || c.duration_text || formatDuration(c.durationSec ?? c.duration_sec),
+    // 处理状态（列表接口返回；未带时按等待处理兜底）
+    processStatus: c.process_status ?? 'pending',
+    processStatusText: c.process_status_text ?? '等待处理',
+    asrStatus: c.asr_status ?? 'pending',
+    structuredStatus: c.structured_status ?? 'pending',
+    unstructuredStatus: c.unstructured_status ?? 'pending',
+    processError: c.process_error ?? null,
   }
 }
 
@@ -439,9 +478,10 @@ const filteredList = computed(() => {
       const hay = `${item.phone || ''} ${item.callingNumber || ''}`.toLowerCase()
       if (!hay.includes(kw)) return false
     }
-    const [tStart, tEnd] = appliedFilters.value.dateRange || []
+    // 日期筛选按天粒度、前闭后闭：结束日整天都包含
+    const { start: tStart, endExclusive: tEndExclusive } = dayRangeBounds(appliedFilters.value.dateRange)
     if (tStart && item.startTime < tStart) return false
-    if (tEnd && item.endTime > tEnd) return false
+    if (tEndExclusive && item.endTime >= tEndExclusive) return false
     return true
   })
 })
@@ -513,8 +553,8 @@ onMounted(() => {
 })
 
 // ——— 接口调用 ———
-async function fetchList() {
-  loading.value = true
+async function fetchList({ silent = false } = {}) {
+  if (!silent) loading.value = true
   try {
     const res = await api.collectionNotes.listCalls({
       agent_id: appliedFilters.value.agentId || undefined,
@@ -531,9 +571,26 @@ async function fetchList() {
     stats.value.todayCalls = res.today_count ?? 0
     stats.value.avgDuration = res.avg_duration_sec ?? 0
     stats.value.aiNotesCount = res.ai_done_count ?? 0
+
+    // 还有处理中的行就自动刷新，否则停掉（避免空转）
+    if (items.some((it) => it.processStatus === 'processing')) startListPolling()
+    else stopListPolling()
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
+}
+
+// ——— 列表自动刷新：有 processing 行时 5s 拉一次，跑完自动停 ———
+let listPollTimer = null
+function startListPolling() {
+  if (listPollTimer) return
+  listPollTimer = setInterval(() => {
+    if (document.hidden) return // 页面在后台时不空转
+    fetchList({ silent: true })
+  }, 5000)
+}
+function stopListPolling() {
+  if (listPollTimer) { clearInterval(listPollTimer); listPollTimer = null }
 }
 
 // 点击搜索: 先把输入条件同步为生效条件, 再拉取列表
@@ -766,6 +823,7 @@ function stopPolling() {
 }
 onUnmounted(() => {
   stopPolling()
+  stopListPolling()
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null }
   if (cooldownTimer) { clearInterval(cooldownTimer); cooldownTimer = null }
 })
@@ -1004,8 +1062,13 @@ onMounted(fetchList)
 .step-status.pending { color: #909399; background: rgba(144, 147, 153, 0.1); }
 .step-status.processing { color: #b88244; background: rgba(184, 130, 68, 0.1); }
 .step-status.done { color: #67c23a; background: rgba(103, 194, 58, 0.1); }
-.step-status.failed { color: #f56c6c; background: rgba(245, 108, 108, 0.1); }
+.step-status.failed,
+.step-status.failed_blocked { color: #f56c6c; background: rgba(245, 108, 108, 0.1); }
 .step-status .rotating { animation: rotate 1s linear infinite; }
+
+/* 列表「处理状态」列 tooltip */
+.status-tip { font-size: 12px; line-height: 1.8; }
+.status-tip-error { margin-top: 4px; max-width: 320px; word-break: break-all; opacity: 0.85; }
 @keyframes rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
 /* 状态占位（处理中/失败/未开始） */

@@ -235,7 +235,8 @@ const bonusRate = computed(() => {
 })
 
 function getDateRange() {
-  const end = now().endOf('day').format('YYYY-MM-DD HH:mm:ss')
+  // 按天粒度、前闭后闭：开始/结束都传当天 00:00:00，后端把结束日整天包含进来
+  const end = now().startOf('day').format('YYYY-MM-DD HH:mm:ss')
   const start = now().subtract(parseInt(timeRange.value) - 1, 'day').startOf('day').format('YYYY-MM-DD HH:mm:ss')
   return { start_date: start, end_date: end }
 }

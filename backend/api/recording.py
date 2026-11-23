@@ -2,7 +2,6 @@
 录音管理路由
 """
 import asyncio
-from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
@@ -11,7 +10,7 @@ import logging
 
 from backend.core.database import get_db, AsyncSessionLocal
 from backend.core.config import settings
-from backend.core.datetime_utils import get_timezone
+from backend.core.datetime_utils import parse_day_range
 from backend.models.recording import Recording, RecordingStatus, TranscriptSegment, ScoringResult
 from backend.models.rule import ScoringRule
 from backend.schemas.recording import (
@@ -461,25 +460,12 @@ async def list_recordings(
         query = query.where(
             Recording.file_name.ilike(f"%{keyword}%")
         )
-    if start_date:
-        try:
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-            # Make timezone-aware using TZ env var
-            from zoneinfo import ZoneInfo
-            tz = ZoneInfo(get_timezone())
-            start_dt = start_dt.replace(tzinfo=tz)
-            query = query.where(Recording.created_at >= start_dt)
-        except ValueError:
-            pass
-    if end_date:
-        try:
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S') + timedelta(days=1)
-            from zoneinfo import ZoneInfo
-            tz = ZoneInfo(get_timezone())
-            end_dt = end_dt.replace(tzinfo=tz)
-            query = query.where(Recording.created_at < end_dt)
-        except ValueError:
-            pass
+    # 日期筛选（天粒度，前闭后闭：结束日整天都包含）
+    start_dt, end_dt_exclusive = parse_day_range(start_date, end_date)
+    if start_dt is not None:
+        query = query.where(Recording.created_at >= start_dt)
+    if end_dt_exclusive is not None:
+        query = query.where(Recording.created_at < end_dt_exclusive)
 
     #分数筛选
     if score_dimension and score_operator and score_value is not None:

@@ -314,11 +314,12 @@ const queryParams = reactive({
 
 const dateRange = ref([])
 
+// 快捷选项按「整天」给出边界，与手选日期一致（dayRangeBounds 会再归一到 00:00:00）
 const shortcuts = [
-  { text: '近一周', value: () => [now().subtract(6, 'day').toDate(), now().toDate()] },
-  { text: '近一月', value: () => [now().subtract(29, 'day').toDate(), now().toDate()] },
-  { text: '近半年', value: () => [now().subtract(179, 'day').toDate(), now().toDate()] },
-  { text: '近一年', value: () => [now().subtract(364, 'day').toDate(), now().toDate()] }
+  { text: '近一周', value: () => [now().subtract(6, 'day').startOf('day').toDate(), now().startOf('day').toDate()] },
+  { text: '近一月', value: () => [now().subtract(29, 'day').startOf('day').toDate(), now().startOf('day').toDate()] },
+  { text: '近半年', value: () => [now().subtract(179, 'day').startOf('day').toDate(), now().startOf('day').toDate()] },
+  { text: '近一年', value: () => [now().subtract(364, 'day').startOf('day').toDate(), now().startOf('day').toDate()] }
 ]
 
 const uploadForm = reactive({

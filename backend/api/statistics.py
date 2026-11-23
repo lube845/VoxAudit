@@ -1,14 +1,14 @@
 """
 统计路由
 """
-from datetime import datetime, timedelta
+from datetime import timedelta
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, cast, Date, Integer
 from typing import Optional
 
 from backend.core.database import get_db
-from backend.core.datetime_utils import get_current_time, get_timezone
+from backend.core.datetime_utils import get_current_time, get_timezone, parse_day_range
 from backend.models.recording import Recording, RecordingStatus, ScoringResult
 from backend.models.rule import ScoringRule
 from backend.api.auth import get_current_user_required
@@ -26,20 +26,13 @@ async def get_overview(
     """获取统计数据概览（按用户隔离）"""
     user_id = current_user.get("loginid", "admin")
 
-    # 构建时间筛选条件
+    # 构建时间筛选条件（天粒度，前闭后闭：结束日整天都包含）
     time_conditions = []
-    if start_date:
-        try:
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-            time_conditions.append(Recording.created_at >= start_dt)
-        except:
-            pass
-    if end_date:
-        try:
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S') + timedelta(days=1)
-            time_conditions.append(Recording.created_at < end_dt)
-        except:
-            pass
+    start_dt, end_dt_exclusive = parse_day_range(start_date, end_date)
+    if start_dt is not None:
+        time_conditions.append(Recording.created_at >= start_dt)
+    if end_dt_exclusive is not None:
+        time_conditions.append(Recording.created_at < end_dt_exclusive)
 
     # 总录音数（所有上传的录音，不限状态）
     total_conditions = [Recording.user_id == user_id] + time_conditions
@@ -247,40 +240,14 @@ async def get_agent_stats(
 ):
     """获取坐席统计数据（按用户隔离）"""
     user_id = current_user.get("loginid", "admin")
-    conditions = [
-        Recording.status == RecordingStatus.SCORED,
-        Recording.total_score.isnot(None),
-        Recording.agent_name.isnot(None),
-        Recording.user_id == user_id
-    ]
 
-    if start_date:
-        try:
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-            conditions.append(Recording.created_at >= start_dt)
-        except:
-            pass
-    if end_date:
-        try:
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S') + timedelta(days=1)
-            conditions.append(Recording.created_at < end_dt)
-        except:
-            pass
-
-    # 构建基础时间条件（用户隔离 + 时间范围）
+    # 构建基础时间条件（用户隔离 + 时间范围，天粒度前闭后闭）
     base_time_conditions = []
-    if start_date:
-        try:
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-            base_time_conditions.append(Recording.created_at >= start_dt)
-        except:
-            pass
-    if end_date:
-        try:
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S') + timedelta(days=1)
-            base_time_conditions.append(Recording.created_at < end_dt)
-        except:
-            pass
+    start_dt, end_dt_exclusive = parse_day_range(start_date, end_date)
+    if start_dt is not None:
+        base_time_conditions.append(Recording.created_at >= start_dt)
+    if end_dt_exclusive is not None:
+        base_time_conditions.append(Recording.created_at < end_dt_exclusive)
 
     # 1. 获取所有有录音的坐席及其总录音数（不受评分状态限制）
     base_conditions = [
@@ -418,18 +385,12 @@ async def get_rule_stats(
         Recording.user_id == user_id,
     ]
 
-    if start_date:
-        try:
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-            conditions.append(Recording.created_at >= start_dt)
-        except:
-            pass
-    if end_date:
-        try:
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S') + timedelta(days=1)
-            conditions.append(Recording.created_at < end_dt)
-        except:
-            pass
+    # 天粒度前闭后闭：结束日整天都包含
+    start_dt, end_dt_exclusive = parse_day_range(start_date, end_date)
+    if start_dt is not None:
+        conditions.append(Recording.created_at >= start_dt)
+    if end_dt_exclusive is not None:
+        conditions.append(Recording.created_at < end_dt_exclusive)
 
     # 查询所有评分结果（join Recording进行用户隔离）
     query = select(ScoringResult).join(Recording, Recording.id == ScoringResult.recording_id).where(and_(*conditions))
@@ -486,18 +447,12 @@ async def get_rule_hit_stats(
         Recording.user_id == user_id,
     ]
 
-    if start_date:
-        try:
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-            conditions.append(Recording.created_at >= start_dt)
-        except:
-            pass
-    if end_date:
-        try:
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S') + timedelta(days=1)
-            conditions.append(Recording.created_at < end_dt)
-        except:
-            pass
+    # 天粒度前闭后闭：结束日整天都包含
+    start_dt, end_dt_exclusive = parse_day_range(start_date, end_date)
+    if start_dt is not None:
+        conditions.append(Recording.created_at >= start_dt)
+    if end_dt_exclusive is not None:
+        conditions.append(Recording.created_at < end_dt_exclusive)
 
     # 查询所有评分结果（join Recording进行用户隔离）
     query = select(ScoringResult).join(Recording, Recording.id == ScoringResult.recording_id).where(and_(*conditions))

@@ -49,7 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.api.auth import get_current_user_required
 from backend.core.config import settings
 from backend.core.database import AsyncSessionLocal, get_db
-from backend.core.datetime_utils import get_current_time
+from backend.core.datetime_utils import get_current_time, parse_day_range
 from backend.models.call_note import CallNote
 from backend.models.call_record import CallRecord
 from backend.models.k_user import KUser
@@ -191,6 +191,67 @@ def _row_to_list_item(row: CallRecord) -> dict:
     }
 
 
+def _aggregate_status(asr: str | None, structured: str | None, unstructured: str | None) -> tuple[str, str]:
+    """把三步状态汇总成一个整体状态 + 简短文案，供列表一列展示。
+
+    优先级：失败 > 处理中 > 全部完成 > 等待处理。
+    - failed   任一步失败（无论其余是否完成）
+    - failed_blocked  转写失败导致催记无法生成 —— 文案单独说明
+    - processing 任一步处理中
+    - done     三步全部 done
+    - pending  全部等待（刚入库还没跑）
+    - partial  有结果但不全（如转写完成、催记还没开始），归为处理中语义
+    """
+    steps = [asr, structured, unstructured]
+    if any(s == "failed" for s in steps):
+        # 转写失败时，催记两步永远无法开始，单独提示更准确
+        if asr == "failed":
+            return "failed_blocked", "转写失败，催记无法生成"
+        failed_names = [
+            name for name, s in zip(("转写", "结构化催记", "非结构化催记"), steps) if s == "failed"
+        ]
+        return "failed", f"{'、'.join(failed_names)}失败"
+    if any(s == "processing" for s in steps):
+        return "processing", "处理中"
+    done_count = sum(1 for s in steps if s == "done")
+    if done_count == 3:
+        return "done", "已完成"
+    if done_count == 0:
+        return "pending", "等待处理"
+    return "processing", f"处理中 {done_count}/3"
+
+
+def _note_status_fields(note: CallNote | None) -> dict:
+    """列表行里附带的处理状态字段（无 note 视为等待处理）。"""
+    if not note:
+        return {
+            "process_status": "pending",
+            "process_status_text": "等待处理",
+            "asr_status": "pending",
+            "structured_status": "pending",
+            "unstructured_status": "pending",
+            "process_error": None,
+            "process_updated_at": None,
+        }
+    overall, text = _aggregate_status(
+        note.asr_status, note.structured_status, note.unstructured_status
+    )
+    # 汇总错误：优先展示转写失败，其次结构化、非结构化
+    error = note.asr_error or note.structured_error or note.unstructured_error
+    return {
+        "process_status": overall,
+        "process_status_text": text,
+        "asr_status": note.asr_status,
+        "structured_status": note.structured_status,
+        "unstructured_status": note.unstructured_status,
+        "process_error": error,
+        "process_updated_at": (
+            note.last_processed_at.strftime("%Y-%m-%d %H:%M:%S")
+            if note.last_processed_at else None
+        ),
+    }
+
+
 def _note_to_dict(note: CallNote | None) -> dict | None:
     if not note:
         return None
@@ -270,12 +331,12 @@ async def list_calls(
                 CallRecord.calling_number.like(f"%{phone}%"),
             )
         )
-    dt_start = _to_dt(start_time)
-    dt_end = _to_dt(end_time)
+    # 日期筛选：天粒度前闭后闭，结束日整天都包含（< 次日 00:00）
+    dt_start, dt_end_exclusive = parse_day_range(start_time, end_time)
     if dt_start:
         conditions.append(CallRecord.established_time >= dt_start)
-    if dt_end:
-        conditions.append(CallRecord.established_time <= dt_end)
+    if dt_end_exclusive:
+        conditions.append(CallRecord.established_time < dt_end_exclusive)
 
     if conditions:
         stmt = stmt.where(and_(*conditions))
@@ -284,6 +345,16 @@ async def list_calls(
     result = await db.execute(stmt)
     rows = result.scalars().all()
     items = [_row_to_list_item(r) for r in rows]
+
+    # 批量取处理状态，挂到列表行上（一列展示 asr / llm 进度）
+    note_map: dict[str, CallNote] = {}
+    if items:
+        notes_res = await db.execute(
+            select(CallNote).where(CallNote.call_id.in_([r["call_id"] for r in items]))
+        )
+        note_map = {n.call_id: n for n in notes_res.scalars().all()}
+    for item in items:
+        item.update(_note_status_fields(note_map.get(item["call_id"])))
 
     # —— 顶部统计：今日通话 / 平均通话时长 / AI 催记生成数 ——
     # 1) 今日通话：established_time 落在"今天 00:00 ~ 明天 00:00"（按配置 TZ）

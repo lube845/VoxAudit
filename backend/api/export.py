@@ -1,14 +1,14 @@
 """
 导出路由
 """
-from datetime import datetime, timedelta
+from datetime import timedelta
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_
 
 from backend.core.database import get_db
-from backend.core.datetime_utils import get_current_time
+from backend.core.datetime_utils import get_current_time, parse_day_range
 from backend.models.recording import Recording, RecordingStatus, ScoringResult
 from backend.models.rule import ScoringRule
 from backend.schemas.recording import RecordingResponse
@@ -307,30 +307,26 @@ async def export_report(
     user_id = current_user.get("loginid", "admin")
     doc = Document()
 
-    # 日期范围
+    # 日期范围（天粒度前闭后闭：结束日整天都包含）
+    # (start_dt, end_dt_exclusive, 文案)
     date_ranges = []
     if start_date and end_date:
-        try:
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S')
-            date_ranges = [(start_dt, end_dt, f"{start_date[:10]} to {end_date[:10]}")]
-        except:
-            date_ranges = [
-                (get_current_time() - timedelta(days=6), get_current_time(), 'Last 7 days'),
-                (get_current_time() - timedelta(days=29), get_current_time(), 'Last 30 days')
-            ]
-    else:
+        start_dt, end_dt_exclusive = parse_day_range(start_date, end_date)
+        if start_dt is not None and end_dt_exclusive is not None:
+            date_ranges = [(start_dt, end_dt_exclusive, f"{start_dt:%Y-%m-%d} to {end_dt_exclusive - timedelta(days=1):%Y-%m-%d}")]
+    if not date_ranges:
+        today = get_current_time().replace(hour=0, minute=0, second=0, microsecond=0)
         date_ranges = [
-            (get_current_time() - timedelta(days=6), get_current_time(), 'Last 7 days'),
-            (get_current_time() - timedelta(days=29), get_current_time(), 'Last 30 days')
+            (today - timedelta(days=6), today + timedelta(days=1), 'Last 7 days'),
+            (today - timedelta(days=29), today + timedelta(days=1), 'Last 30 days')
         ]
 
-    for start_dt, end_dt, days_text in date_ranges:
+    for start_dt, end_dt_exclusive, days_text in date_ranges:
         conditions = [
             Recording.status == RecordingStatus.SCORED,
             Recording.total_score.isnot(None),
             Recording.created_at >= start_dt,
-            Recording.created_at < end_dt + timedelta(days=1),
+            Recording.created_at < end_dt_exclusive,
             Recording.user_id == user_id
         ]
 
@@ -341,7 +337,7 @@ async def export_report(
         total_conditions = [
             Recording.user_id == user_id,
             Recording.created_at >= start_dt,
-            Recording.created_at < end_dt + timedelta(days=1)
+            Recording.created_at < end_dt_exclusive
         ]
         if type == "agent" and agent_name:
             total_conditions.append(Recording.agent_name == agent_name)

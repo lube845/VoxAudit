@@ -124,36 +124,37 @@ const agentLoading = ref(false)
 const exporting = ref(false)
 const dateRange = ref([])
 
+// 快捷选项按「整天」给出边界，与手选日期一致
 const shortcuts = [
   {
     text: '近一周',
     value: () => {
-      const end = now().toDate()
-      const start = now().subtract(6, 'day').toDate()
+      const end = now().startOf('day').toDate()
+      const start = now().subtract(6, 'day').startOf('day').toDate()
       return [start, end]
     }
   },
   {
     text: '近一月',
     value: () => {
-      const end = now().toDate()
-      const start = now().subtract(29, 'day').toDate()
+      const end = now().startOf('day').toDate()
+      const start = now().subtract(29, 'day').startOf('day').toDate()
       return [start, end]
     }
   },
   {
     text: '近半年',
     value: () => {
-      const end = now().toDate()
-      const start = now().subtract(179, 'day').toDate()
+      const end = now().startOf('day').toDate()
+      const start = now().subtract(179, 'day').startOf('day').toDate()
       return [start, end]
     }
   },
   {
     text: '近一年',
     value: () => {
-      const end = now().toDate()
-      const start = now().subtract(364, 'day').toDate()
+      const end = now().startOf('day').toDate()
+      const start = now().subtract(364, 'day').startOf('day').toDate()
       return [start, end]
     }
   }
