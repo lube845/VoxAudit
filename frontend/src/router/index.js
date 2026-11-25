@@ -3,7 +3,7 @@ import api from '@/api'
 import { audit } from '@/utils/audit'
 
 // k 账号（客服）可访问的页面白名单
-const K_ALLOWED_PATHS = ['/collection-notes', '/rules', '/recordings']
+const K_ALLOWED_PATHS = ['/home', '/collection-notes', '/rules', '/recordings']
 
 const routes = [
   {

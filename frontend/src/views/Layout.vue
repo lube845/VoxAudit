@@ -18,7 +18,7 @@
         active-text-color="#faf8f4"
         :unique-opened="true"
       >
-        <el-menu-item v-if="!isKUser" index="/home">
+        <el-menu-item index="/home">
           <el-icon><LayoutDashboard /></el-icon>
           <template #title>数据概览</template>
         </el-menu-item>

@@ -14,6 +14,7 @@ from backend.core.datetime_utils import get_current_time, get_timezone
 from zoneinfo import ZoneInfo
 from backend.models.recording import Recording, RecordingStatus, ScoringResult
 from backend.models.rule import ScoringRule
+from backend.models.k_user import KUser
 from backend.api.auth import get_current_user_required
 from backend.oa_auth import get_user_info_from_oa
 
@@ -30,6 +31,26 @@ def _aware(dt):
         except Exception:
             return dt
     return dt
+
+
+async def _load_k_users(db: AsyncSession) -> dict:
+    """加载客服白名单（k_users），key 为 loginid。
+
+    客服的姓名/部门以「客服管理」里维护的数据为准，与登录时展示的口径一致。
+    """
+    result = await db.execute(select(KUser))
+    return {u.loginid: u for u in result.scalars().all()}
+
+
+def _resolve_name_department(loginid: str, k_user: Optional[KUser]) -> tuple[str, str]:
+    """解析用户姓名/部门：客服（k 账号）优先取客服管理，其他账号回退到 OA。"""
+    if k_user is not None:
+        return k_user.name or loginid, k_user.department or "客服"
+
+    oa_info = get_user_info_from_oa(loginid)
+    if oa_info:
+        return oa_info.get("姓名", loginid), oa_info.get("部门", "")
+    return loginid, ""
 
 
 def require_admin(current_user: dict = Depends(get_current_user_required)) -> dict:
@@ -172,6 +193,7 @@ async def get_users_stats(
         .having(func.count(Recording.id) >= min_recordings)
     )
     user_groups = users_result.fetchall()
+    k_users = await _load_k_users(db)
 
     results = []
     for user_row in user_groups:
@@ -233,14 +255,8 @@ async def get_users_stats(
         recent_recordings = [r for r in recordings if r.created_at and _aware(r.created_at) >= recent_date]
         recent_activity_count = len(recent_recordings)
 
-        # 获取用户名信息（从OA获取）
-        oa_info = get_user_info_from_oa(user_id)
-        if oa_info:
-            name = oa_info.get("姓名", user_id)
-            department = oa_info.get("部门", "")
-        else:
-            name = user_id
-            department = ""
+        # 获取用户名信息（客服取客服管理，其余从OA获取）
+        name, department = _resolve_name_department(user_id, k_users.get(user_id))
 
         results.append(UserStats(
             loginid=user_id,
@@ -349,14 +365,11 @@ async def get_user_detail_stats(
 
     recordings_timeline = [{"date": k, "count": v} for k, v in sorted(timeline.items(), reverse=True)]
 
-    # 获取用户姓名和部门（从OA获取）
-    oa_info = get_user_info_from_oa(loginid)
-    if oa_info:
-        name = oa_info.get("姓名", loginid)
-        department = oa_info.get("部门", "")
-    else:
-        name = loginid
-        department = ""
+    # 获取用户姓名和部门（客服取客服管理，其余从OA获取）
+    k_user = (
+        await db.execute(select(KUser).where(KUser.loginid == loginid))
+    ).scalar_one_or_none()
+    name, department = _resolve_name_department(loginid, k_user)
 
     await db.close()
 
