@@ -37,6 +37,7 @@ from backend.services.csp_service import (  # noqa: E402
     CspApiError,
     decrypt_call_url,
     query_call_records,
+    query_call_records_detailed,
 )
 
 
@@ -427,6 +428,54 @@ def test_verify_accepts_echoed_mac():
     assert len(records) == 1, "回显且与 X-CSP-MAC 一致时不应报错"
 
 
+def test_dropped_no_url_is_counted():
+    """call_url_inner 为空/纯空白的记录整条丢弃，且计数透出给调用方（不能只写日志）"""
+    def _mixed_response():
+        def _rec(call_id, inner):
+            return {
+                "call_id": call_id, "agent_id": "61038", "agent_name": "61038",
+                "dn_id": "1038", "calling_number": "135****9752", "phone_number": "1038",
+                "established_time": "2026-10-19 14:40:40",
+                "released_times": "2026-10-19 14:43:22",
+                "handle_times": "162",
+                "call_url": "F1813D881686C00E80FB231904DA0691AC6C7FD4831EB2626FAE5A0D49F31",
+                "call_url_inner": inner,
+                "reserve1": "", "reserve2": "", "reserve3": "", "reserve4": "", "reserve5": "",
+            }
+        body = {
+            "current": 1, "pages": 1, "size": 10, "total": 3,
+            "records": [
+                _rec("call-ok", SAMPLE_CIPHER),
+                _rec("call-empty", ""),      # 空字符串
+                _rec("call-blank", "   "),   # 纯空白（trim 后也算空）
+            ],
+        }
+        return _FakeResponse(
+            json_data={"responseCode": "ICPAAAAAAA", "responseMessage": "处理成功",
+                       "responseDetail": "处理成功", "responseData": {"body": body}},
+            headers={"x-gzb-mac": SAMPLE_RESP_MAC},
+        )
+
+    global _ORIGINAL_CLIENT
+    import httpx
+    _ORIGINAL_CLIENT = httpx.AsyncClient
+    _install_fake_client()
+    _FakeClient.esc_pages = {1: _mixed_response()}
+    try:
+        result = asyncio.run(query_call_records_detailed(
+            page=1, size=10, agent_id="61038",
+            established_time_start="2026-10-19 00:00:00",
+            established_time_end="2026-10-20 00:00:00",
+        ))
+    finally:
+        _restore_client()
+
+    assert [r["call_id"] for r in result.records] == ["call-ok"], "只有带密文的那条能留下"
+    assert result.raw_total == 3, f"上游原始条数应为 3，实际 {result.raw_total}"
+    assert result.dropped_no_url == 2, f"无录音地址应为 2 条，实际 {result.dropped_no_url}"
+    assert not result.truncated
+
+
 def main():
     tests = [
         test_query_call_records_matches_sample,
@@ -436,6 +485,7 @@ def main():
         test_decrypt_matches_sample,
         test_verify_failure_aborts_batch,
         test_verify_accepts_echoed_mac,
+        test_dropped_no_url_is_counted,
     ]
     failed = 0
     for t in tests:

@@ -84,6 +84,9 @@
           <el-button type="primary" :loading="loading" @click="handleQuery">
             <el-icon><Search /></el-icon>查询
           </el-button>
+          <el-button @click="handleReset">
+            <el-icon><RotateCcw /></el-icon>重置
+          </el-button>
           <el-tooltip
             :content="isAdmin ? '从上游刷新「客服管理」白名单里所有工号坐席的通话数据（与筛选框无关）' : '从上游刷新我的通话数据'"
             placement="top"
@@ -98,9 +101,6 @@
             </el-button>
           </el-tooltip>
           <span v-if="refreshStatusText" class="refresh-status">{{ refreshStatusText }}</span>
-          <el-button @click="handleReset">
-            <el-icon><RotateCcw /></el-icon>重置
-          </el-button>
           <span class="total-count">共 {{ filteredList.length }} 条</span>
         </div>
       </div>
@@ -701,10 +701,15 @@ function _refreshProgressText(job) {
   if (agents.length > 1) {
     const done = agents.filter((a) => a.status === 'done' || a.status === 'failed').length
     const failed = agents.filter((a) => a.status === 'failed').length
+    const dropped = job.dropped_no_url ? `，无录音地址跳过 ${job.dropped_no_url} 条` : ''
     const tail = failed ? `（${failed} 个失败）` : ''
-    return `正在刷新白名单座席 ${done}/${agents.length}，已入库 ${job.inserted || 0} 条${tail}…`
+    return `正在刷新白名单座席 ${done}/${agents.length}，已入库 ${job.inserted || 0} 条${dropped}${tail}…`
   }
-  return `正在后台解密入库 ${job.decrypted || 0}/${job.total || 0}…`
+  // 无录音地址的记录上游给了但被整条丢弃，进度里就说明，避免用户以为拉少了
+  const dropped = job.dropped_no_url
+    ? `（另有 ${job.dropped_no_url} 条无录音地址已跳过）`
+    : ''
+  return `正在后台解密入库 ${job.decrypted || 0}/${job.total || 0}${dropped}…`
 }
 
 async function fetchDetail(callId) {

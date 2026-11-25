@@ -42,7 +42,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from loguru import logger
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,9 +56,11 @@ from backend.models.k_user import KUser
 from backend.services.audit_service import record_action
 from backend.services.collection_note_service import collection_note_service
 from backend.services.csp_service import (
+    MAX_PAGES,
     CspApiError,
+    UpstreamQueryResult,
     decrypt_call_urls,
-    query_call_records,
+    query_call_records_detailed,
 )
 
 
@@ -311,9 +313,10 @@ async def list_calls(
 
     stmt = select(CallRecord)
     conditions = [
-        # 无录音地址（call_url_inner 为空）的记录不展示：无法解密下载
+        # 无录音地址（call_url_inner 为空 / 纯空白）的记录不展示：无法解密下载。
+        # trim 兜住历史脏数据（'   '），否则这类行会显示出来、一点处理就 ASR 失败
         CallRecord.call_url_inner.isnot(None),
-        CallRecord.call_url_inner != "",
+        func.trim(CallRecord.call_url_inner) != "",
     ]
     if agent_id:
         # 兼容历史数据：'k+工号' 与 '工号' 两种入库形态都能匹配
@@ -491,15 +494,17 @@ async def refresh_calls(
     #    k_user 只有一个座席，上游查询留在同步：上游报错（如「验证mac失败」）要立刻回给用户，
     #    不能变成"转后台后再失败"。
     raw_records: list[dict] | None = None
+    sync_query: UpstreamQueryResult | None = None
     if role != "admin":
         try:
-            raw_records = await query_call_records(
+            sync_query = await query_call_records_detailed(
                 page=payload.page,
                 size=payload.size,
                 agent_id=targets[0]["upstream_agent_id"],
                 established_time_start=start_str,
                 established_time_end=end_str,
             )
+            raw_records = sync_query.records
         except CspApiError as e:
             await record_action(
                 actor=user_info,
@@ -525,6 +530,8 @@ async def refresh_calls(
     #    放在请求里必然超过前端 30s 超时，用户看到「刷新失败」但数据其实在慢慢入库。
     job = _new_refresh_job(
         total=len(raw_records) if raw_records is not None else 0,
+        raw_total=sync_query.raw_total if sync_query else 0,
+        dropped_no_url=sync_query.dropped_no_url if sync_query else 0,
         agent_id=targets[0]["target_agent_id"] if role != "admin" else "all_whitelist",
         upstream_agent_id=targets[0]["upstream_agent_id"] if role != "admin" else None,
         start=start_str,
@@ -537,6 +544,9 @@ async def refresh_calls(
                 "agent_id": t["target_agent_id"],
                 "upstream_agent_id": t["upstream_agent_id"],
                 "status": "pending",
+                # raw_total / dropped_no_url：该座席上游返回多少、有多少因无录音地址被丢弃
+                "raw_total": 0,
+                "dropped_no_url": 0,
                 "total": 0,
                 "decrypted": 0,
                 "inserted": 0,
@@ -552,6 +562,7 @@ async def refresh_calls(
         job,
         targets=targets,
         raw_records=raw_records,
+        sync_query=sync_query,
         page=payload.page,
         size=payload.size,
         start_str=start_str,
@@ -566,6 +577,9 @@ async def refresh_calls(
         msg = f"正在后台刷新白名单里 {len(targets)} 个座席…"
     else:
         msg = f"已从上游拉取 {len(raw_records or [])} 条，正在后台解密入库…"
+        if sync_query and sync_query.dropped_no_url:
+            # 上游有、但没有录音地址 → 整条丢弃，必须让用户知道少在哪
+            msg += f"（另有 {sync_query.dropped_no_url} 条无录音地址已跳过）"
     return {
         "success": True,
         "status": "running",
@@ -577,6 +591,8 @@ async def refresh_calls(
         "duration_days": duration_days,
         "total": job["total"],
         "raw_returned": len(raw_records) if raw_records is not None else 0,
+        "raw_total": sync_query.raw_total if sync_query else None,
+        "dropped_no_url": sync_query.dropped_no_url if sync_query else None,
         "agent_count": len(targets),
         "mode": "csp_escterminal_whitelist" if role == "admin" else "csp_escterminal",
     }
@@ -638,6 +654,9 @@ def _new_refresh_job(**fields) -> dict:
         "dup_skipped": 0,
         "in_batch_dup_skipped": 0,
         "notes_inserted": 0,
+        # 上游原始条数 / 因「无录音地址」被整条丢弃的条数（口径见 csp_service._has_url）
+        "raw_total": 0,
+        "dropped_no_url": 0,
         "message": "",
         "error": None,
     }
@@ -847,6 +866,7 @@ async def _run_refresh_job(
     *,
     targets: list[dict],
     raw_records: list[dict] | None = None,
+    sync_query: UpstreamQueryResult | None = None,
     page: int = 1,
     size: int = 100,
     start_str: str = "",
@@ -872,8 +892,23 @@ async def _run_refresh_job(
     skipped_already = 0
     dup_skipped = 0
     in_batch_dup = 0
+    # 上游统计：原始条数 / 因无录音地址被丢弃的条数 / 是否命中翻页上限
+    raw_total = 0
+    dropped_no_url = 0
+    truncated_agents: list[str] = []
     failed_agents: list[str] = []
     ok_agents = 0
+
+    # k_user 单座席：上游在请求里已查好，统计跟着传进来
+    if sync_query is not None:
+        raw_total = sync_query.raw_total
+        dropped_no_url = sync_query.dropped_no_url
+        if sync_query.truncated and targets:
+            truncated_agents.append(targets[0]["target_agent_id"])
+        # 座席级统计也补上，/calls/refresh/{job_id} 里 agents[] 口径与 admin 一致
+        if agent_states:
+            agent_states[0]["raw_total"] = raw_total
+            agent_states[0]["dropped_no_url"] = dropped_no_url
 
     try:
         for idx, target in enumerate(targets):
@@ -886,13 +921,21 @@ async def _run_refresh_job(
             if records_raw is None:
                 # admin 多座席：在后台任务里查上游
                 try:
-                    records_raw = await query_call_records(
+                    qres = await query_call_records_detailed(
                         page=page,
                         size=size,
                         agent_id=upstream_agent_id,
                         established_time_start=start_str,
                         established_time_end=end_str,
                     )
+                    records_raw = qres.records
+                    raw_total += qres.raw_total
+                    dropped_no_url += qres.dropped_no_url
+                    if qres.truncated:
+                        truncated_agents.append(target_agent_id)
+                    # 座席级别的原始条数/丢弃条数也记在 state 上，前端能看到是哪个座席少数据
+                    state["raw_total"] = qres.raw_total
+                    state["dropped_no_url"] = qres.dropped_no_url
                 except CspApiError as e:
                     state["status"] = "failed"
                     state["error"] = str(e)
@@ -936,6 +979,9 @@ async def _run_refresh_job(
                 "dup_skipped": dup_skipped,
                 "in_batch_dup_skipped": in_batch_dup,
                 "skipped_already_decrypted": skipped_already,
+                # 上游原始条数 / 因无录音地址被丢弃的条数（用户点刷新后要知道少在哪）
+                "raw_total": raw_total,
+                "dropped_no_url": dropped_no_url,
             })
 
         # 触发后台处理（非阻塞）
@@ -961,10 +1007,19 @@ async def _run_refresh_job(
                 head = f"已刷新 {ok_agents}/{len(targets)} 个座席"
         else:
             head = f"已从上游拉取 {total} 条"
+        # 上游原始条数 vs 可用条数：被 _has_url 丢掉的（无录音地址）单独说明，
+        # 否则用户只看到"拉取 85 条"却发现上游有 300 条，无从判断是不是丢数据了
+        if dropped_no_url:
+            head += f"（上游返回 {raw_total} 条，{dropped_no_url} 条无录音地址已跳过）"
         job["message"] = (
-            f"{head}（解密成功 {decrypted}{skip_msg}，新增 {inserted}，更新 {updated}）；"
+            f"{head}；解密成功 {decrypted}{skip_msg}，新增 {inserted}，更新 {updated}；"
             f"后台正在处理 {notes_inserted} 条催记"
         )
+        if truncated_agents:
+            job["message"] += (
+                f"；{len(truncated_agents)} 个座席命中翻页上限（每页 {size} 条 × {MAX_PAGES} 页），"
+                f"更早的记录未拉取：{', '.join(truncated_agents[:3])}"
+            )
         if failed_agents:
             job["message"] += f"；{len(failed_agents)} 个座席失败：{', '.join(failed_agents[:3])}"
         # 全部座席都失败才算任务失败；部分失败照常入库，消息里说明
@@ -990,6 +1045,9 @@ async def _run_refresh_job(
                 "end": job.get("end"),
                 "duration_days": job.get("duration_days"),
                 "raw_returned": total,
+                "raw_total": raw_total,
+                "dropped_no_url": dropped_no_url,
+                "truncated_agents": truncated_agents,
                 "skipped_already_decrypted": skipped_already,
                 "decrypted_ok": decrypted,
                 "decrypt_failed": decrypt_failed,

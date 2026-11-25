@@ -61,6 +61,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from dataclasses import dataclass, field
 from typing import Any
 import httpx
 from loguru import logger
@@ -438,6 +439,18 @@ async def _query_page(
     return data
 
 
+@dataclass
+class UpstreamQueryResult:
+    """一次上游查询的结果 + 统计（用于把「丢了多少条」透出给调用方/前端）。"""
+
+    records: list[dict] = field(default_factory=list)
+    raw_total: int = 0        # 上游原始返回条数（各种过滤之前）
+    dropped_no_url: int = 0   # call_url_inner 为空的记录（无法解密下载 → 丢弃）
+    pages_fetched: int = 0    # 实际拉取的页数
+    pages_total: int = 0      # 上游声明的总页数
+    truncated: bool = False   # 命中 MAX_PAGES 上限，还有页没拉
+
+
 async def query_call_records(
     *,
     page: int = 1,
@@ -454,11 +467,37 @@ async def query_call_records(
     超过一页时自动翻页（每页走一遍完整的 ①②③）。
 
     Returns:
-        标准化后的 records 列表（_normalize_record 处理，含 call_url_inner）
+        标准化后的 records 列表（_normalize_record 处理，含 call_url_inner）。
+        需要丢弃/翻页统计时用 query_call_records_detailed。
 
     Raises:
         CspApiError: 网络异常 / 业务码失败 / MAC 校验失败 / 解析失败（步骤 1-3 任一失败）
     """
+    result = await query_call_records_detailed(
+        page=page,
+        size=size,
+        agent_id=agent_id,
+        agent_name=agent_name,
+        dn_id=dn_id,
+        phone_number=phone_number,
+        established_time_start=established_time_start,
+        established_time_end=established_time_end,
+    )
+    return result.records
+
+
+async def query_call_records_detailed(
+    *,
+    page: int = 1,
+    size: int = 100,
+    agent_id: str | None = None,
+    agent_name: str | None = None,
+    dn_id: str | None = None,
+    phone_number: str | None = None,
+    established_time_start: str,
+    established_time_end: str,
+) -> UpstreamQueryResult:
+    """与 query_call_records 相同，但额外返回原始条数 / 丢弃条数 / 翻页情况。"""
     # 兼容调用方传入 agent_name / dn_id / phone_number 筛选条件
     def _age_pred(item: dict) -> bool:
         if agent_name and agent_name not in (item.get("agent_name") or ""):
@@ -476,6 +515,10 @@ async def query_call_records(
         return bool((item.get("call_url_inner") or "").strip())
 
     records: list[dict] = []
+    raw_total = 0
+    dropped_no_url = 0
+    pages_fetched = 0
+    truncated = False
     cur_page = max(1, int(page or 1))
     total_pages = 1
 
@@ -501,11 +544,16 @@ async def query_call_records(
             for r in records_raw
             if isinstance(r, dict) and _age_pred(r) and _has_url(r)
         ]
+        raw_total += len(records_raw)
+        pages_fetched += 1
+        # call_url_inner 为空的记录：无法解密下载，整条丢弃（要透出到刷新结果里）
+        page_no_url = sum(1 for r in records_raw if isinstance(r, dict) and not _has_url(r))
+        dropped_no_url += page_no_url
         dropped = len(records_raw) - len(page_records)
         if dropped > 0:
             logger.info(
-                f"[ESCTerminal] 第 {cur_page} 页过滤掉 {dropped} 条无录音地址"
-                f"(call_url_inner 为空)的记录"
+                f"[ESCTerminal] 第 {cur_page} 页过滤掉 {dropped} 条"
+                f"（其中无录音地址 {page_no_url} 条）"
             )
         records.extend(page_records)
 
@@ -513,6 +561,7 @@ async def query_call_records(
         if cur_page >= total_pages:
             break
         if cur_page >= MAX_PAGES:
+            truncated = True
             logger.warning(
                 f"[ESCTerminal] 命中分页上限 MAX_PAGES={MAX_PAGES}，"
                 f"上游共 {total_pages} 页，第 {cur_page + 1} 页及之后未拉取"
@@ -521,7 +570,14 @@ async def query_call_records(
         cur_page += 1
 
     logger.info(f"[ESCTerminal] 拉取完成：{total_pages} 页，共取到 {len(records)} 条可用记录")
-    return records
+    return UpstreamQueryResult(
+        records=records,
+        raw_total=raw_total,
+        dropped_no_url=dropped_no_url,
+        pages_fetched=pages_fetched,
+        pages_total=total_pages,
+        truncated=truncated,
+    )
 
 
 async def decrypt_call_url(cipher: str, *, client: httpx.AsyncClient | None = None) -> str:

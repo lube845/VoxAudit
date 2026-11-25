@@ -9,10 +9,16 @@
 """
 from backend.services.csp_service import (
     CspApiError as IcpApiError,   # 让旧的 except IcpApiError 仍能捕获新错误
+    UpstreamQueryResult,
     query_call_records,
+    query_call_records_detailed,
     ICP_SUCCESS_CODE,
     ICP_TRX_CODE,
 )
 
 
-__all__ = ["IcpApiError", "query_call_records", "ICP_SUCCESS_CODE", "ICP_TRX_CODE"]
+__all__ = [
+    "IcpApiError", "UpstreamQueryResult",
+    "query_call_records", "query_call_records_detailed",
+    "ICP_SUCCESS_CODE", "ICP_TRX_CODE",
+]

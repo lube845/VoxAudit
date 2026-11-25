@@ -60,7 +60,17 @@ def _fake_records():
 
 
 async def _mock_query(**kwargs):
-    return _fake_records()
+    # 生产代码现在调 detailed 版本（要多返回丢弃/翻页统计）；
+    # 顺带带一条无录音地址的记录，验证它被计到 dropped_no_url 而不是入库
+    records = _fake_records()
+    return cn.UpstreamQueryResult(
+        records=records,
+        raw_total=len(records) + 1,
+        dropped_no_url=1,
+        pages_fetched=1,
+        pages_total=1,
+        truncated=False,
+    )
 
 
 async def _mock_decrypt(ciphers, **kwargs):
@@ -75,7 +85,7 @@ async def _mock_decrypt(ciphers, **kwargs):
 
 
 def _install_mocks():
-    cn.query_call_records = _mock_query
+    cn.query_call_records_detailed = _mock_query
     cn.decrypt_call_urls = _mock_decrypt
 
 
@@ -122,6 +132,10 @@ async def main() -> int:
         assert job["decrypted"] == 1, f"应解密成功 1 条，实际 {job['decrypted']}"
         assert job["inserted"] == 1, f"应新增 1 条，实际 {job['inserted']}"
         assert job["notes_inserted"] == 1, f"应新增 1 条催记记录，实际 {job['notes_inserted']}"
+        # 无录音地址的丢弃条数要透出（mock 里带了一条），并写进结果文案
+        assert job["raw_total"] == 2, f"上游原始条数应为 2，实际 {job['raw_total']}"
+        assert job["dropped_no_url"] == 1, f"无录音地址应为 1 条，实际 {job['dropped_no_url']}"
+        assert "无录音地址" in job["message"], f"结果文案应说明丢弃条数：{job['message']}"
 
         # ——— 3) 校验落库 ———
         rec = await db.execute(select(CallRecord).where(CallRecord.call_id == TEST_CALL_ID))
