@@ -70,6 +70,22 @@ class Settings(BaseSettings):
     ASR_API_URL: str = ""
     ASR_API_KEY: str = ""
 
+    # —— 声道模式下的「回合切分」——
+    # ASR_CHANNEL_TURN_SPLIT：整条声道的结果把多个来回揉在一起时，按 VAD 语音回合重转
+    # ASR_TURN_MAX_REQUESTS：单声道回合数上限，超过则放弃逐回合重转（防请求爆炸）
+    # ASR_TURN_CONCURRENCY：逐回合重转的并发数
+    # ASR_VAD_NOISE_DB / ASR_VAD_MIN_SILENCE：silencedetect 的静音阈值与最短停顿
+    ASR_CHANNEL_TURN_SPLIT: bool = True
+    ASR_TURN_MAX_REQUESTS: int = 80
+    ASR_TURN_CONCURRENCY: int = 4
+    # 0 = 自动（按本声道噪声底/峰值算相对阈值）；负值 = 手动绝对阈值(dBFS)
+    ASR_VAD_NOISE_DB: float = 0.0
+    ASR_VAD_MIN_SILENCE: float = 0.3
+    # 双声道仲裁：一方比另一方高多少 dB，才认定另一方同帧是串音
+    ASR_VAD_DOMINANCE_DB: float = 8.0
+    # 合并后是否收窄互相重叠的时间范围
+    ASR_TRIM_OVERLAP: bool = True
+
     # ICP 上游接口（催记管理数据源；完整 URL，含 /v1/icp/ICP1100010 路径）
     # 形如 http://escterminal:10306/v1/icp/ICP1100010
     ICP_API_BASE_URL: str = ""

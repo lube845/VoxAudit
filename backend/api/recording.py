@@ -228,7 +228,10 @@ async def _transcribe_impl(
         await db.commit()
         recording.transcript = transcript_result.get("full_text", "")
 
-        # 保存转写片段到 TranscriptSegment 表
+        # 保存转写片段到 TranscriptSegment 表（先清旧片段，避免重复转写累积脏数据）
+        await db.execute(
+            delete(TranscriptSegment).where(TranscriptSegment.recording_id == recording_id)
+        )
         segments_data = transcript_result.get("segments", [])
         for seg in segments_data:
             segment = TranscriptSegment(

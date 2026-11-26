@@ -283,6 +283,21 @@ class ConfigService:
             result = await session.execute(select(SystemSettings))
             settings_dict = {s.key: s.value for s in result.scalars().all()}
 
+        def _num(key: str, default, cast):
+            raw = settings_dict.get(key)
+            if raw is None or raw == "":
+                return default
+            try:
+                return cast(raw)
+            except (TypeError, ValueError):
+                return default
+
+        def _flag(key: str, default: bool) -> bool:
+            raw = settings_dict.get(key)
+            if raw is None or raw == "":
+                return default
+            return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
         return {
             "api_url": settings_dict.get("ASR_API_URL") or default_settings.ASR_API_URL,
             "api_key": settings_dict.get("ASR_API_KEY") or default_settings.ASR_API_KEY,
@@ -290,6 +305,14 @@ class ConfigService:
             "channel_mode": settings_dict.get("ASR_CHANNEL_MODE") or "channel",
             "left_channel_role": settings_dict.get("ASR_LEFT_CHANNEL_ROLE") or "agent",
             "right_channel_role": settings_dict.get("ASR_RIGHT_CHANNEL_ROLE") or "customer",
+            # 回合切分（声道模式）：数据库可覆盖 env 默认值
+            "turn_split": _flag("ASR_CHANNEL_TURN_SPLIT", default_settings.ASR_CHANNEL_TURN_SPLIT),
+            "turn_max_requests": _num("ASR_TURN_MAX_REQUESTS", default_settings.ASR_TURN_MAX_REQUESTS, int),
+            "turn_concurrency": _num("ASR_TURN_CONCURRENCY", default_settings.ASR_TURN_CONCURRENCY, int),
+            "vad_noise_db": _num("ASR_VAD_NOISE_DB", default_settings.ASR_VAD_NOISE_DB, float),
+            "vad_min_silence": _num("ASR_VAD_MIN_SILENCE", default_settings.ASR_VAD_MIN_SILENCE, float),
+            "vad_dominance_db": _num("ASR_VAD_DOMINANCE_DB", default_settings.ASR_VAD_DOMINANCE_DB, float),
+            "trim_overlap": _flag("ASR_TRIM_OVERLAP", default_settings.ASR_TRIM_OVERLAP),
         }
 
     @staticmethod
