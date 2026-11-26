@@ -243,7 +243,7 @@ async function confirmClearData(row) {
   try {
     ({ value: typed } = await ElMessageBox.prompt(
       `确认清除 ${row.loginid} 的全部业务数据？\n` +
-        '将删除该账号的所有录音、转写、评分结果、评分规则，催记管理中的通话记录与催记，以及 MinIO 上的录音文件。\n' +
+        '将删除该账号的所有录音、转写、评分结果、评分规则，催记管理中的通话记录与催记，以及对象存储上的录音文件。\n' +
         '此操作不可撤销。账号本身和密码保持不变。\n\n' +
         `请输入工号 ${row.loginid} 以继续：`,
       '清除数据',
