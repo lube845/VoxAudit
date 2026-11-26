@@ -83,8 +83,9 @@ async def list_audit_logs(
     stmt = select(AuditLog)
     count_stmt = select(func.count(AuditLog.id))
 
-    # 默认隐藏 page.view 类噪音
-    if not include_page_view:
+    # 默认隐藏 page.view 类噪音；但用户显式按 action 筛选时不隐藏，
+    # 否则下拉里选了 page.view 却查不出任何结果。
+    if not include_page_view and not action:
         stmt = stmt.where(AuditLog.action != "page.view")
         count_stmt = count_stmt.where(AuditLog.action != "page.view")
 
@@ -93,10 +94,10 @@ async def list_audit_logs(
         count_stmt = count_stmt.where(AuditLog.actor_loginid == actor_loginid)
 
     if action:
-        # 支持前缀匹配（rule. 匹配所有 rule.*）
-        like_pat = f"{action}%"
-        stmt = stmt.where(AuditLog.action.like(like_pat))
-        count_stmt = count_stmt.where(AuditLog.action.like(like_pat))
+        # action 由下拉框枚举，必须精确匹配：
+        # 前缀匹配会让 auth.login 把 auth.login_fail 也带出来
+        stmt = stmt.where(AuditLog.action == action)
+        count_stmt = count_stmt.where(AuditLog.action == action)
 
     if target_type:
         stmt = stmt.where(AuditLog.target_type == target_type)
@@ -161,18 +162,38 @@ async def list_actions(
 async def list_actors(
     user_info: dict = Depends(get_current_user_required),
 ):
-    """枚举所有出现过的操作人（admin，下拉用）"""
+    """枚举所有出现过的操作人（admin，下拉用）
+
+    按 loginid 去重：同一个人历史上可能有多个姓名/角色快照（改名、角色调整），
+    若按 (loginid, name, role) 分组会返回重复的 loginid，
+    Element Plus 的下拉会因 value 重复互相覆盖，导致输入关键词后过滤失效。
+    这里取该 loginid 最近一次出现的姓名/角色作为展示值。
+    """
     _require_admin(user_info)
     db = await get_db().__anext__()
-    stmt = (
+
+    # 每个 loginid 只保留一行：总数 + 最近一次（优先非空姓名）的姓名/角色快照
+    ranked = (
         select(
-            AuditLog.actor_loginid,
-            AuditLog.actor_name,
-            AuditLog.actor_role,
-            func.count(AuditLog.id).label("cnt"),
+            AuditLog.actor_loginid.label("loginid"),
+            AuditLog.actor_name.label("name"),
+            AuditLog.actor_role.label("role"),
+            func.count(AuditLog.id).over(partition_by=AuditLog.actor_loginid).label("cnt"),
+            func.row_number().over(
+                partition_by=AuditLog.actor_loginid,
+                order_by=[
+                    AuditLog.actor_name.is_(None),   # 非空姓名优先
+                    AuditLog.created_at.desc(),
+                    AuditLog.id.desc(),
+                ],
+            ).label("rn"),
         )
-        .group_by(AuditLog.actor_loginid, AuditLog.actor_name, AuditLog.actor_role)
-        .order_by(func.count(AuditLog.id).desc())
+        .subquery()
+    )
+    stmt = (
+        select(ranked.c.loginid, ranked.c.name, ranked.c.role, ranked.c.cnt)
+        .where(ranked.c.rn == 1)
+        .order_by(ranked.c.cnt.desc())
     )
     rows = (await db.execute(stmt)).all()
     await db.close()
@@ -180,6 +201,32 @@ async def list_actors(
         {"loginid": r[0], "name": r[1], "role": r[2], "count": r[3]}
         for r in rows
     ]
+    return {"success": True, "items": items}
+
+
+@router.get("/admin/audit-logs/target-types")
+async def list_target_types(
+    include_page_view: bool = Query(False, description="是否包含 page.view 类，默认 false"),
+    user_info: dict = Depends(get_current_user_required),
+):
+    """枚举所有出现过的 target_type（admin，下拉用）
+
+    与列表页的 include_page_view 口径保持一致：开关关闭时剔除只由 page.view
+    产生的类型，保证下拉里的每个选项都能查回结果。
+    """
+    _require_admin(user_info)
+    db = await get_db().__anext__()
+    stmt = (
+        select(AuditLog.target_type, func.count(AuditLog.id).label("cnt"))
+        .where(AuditLog.target_type.isnot(None))
+        .group_by(AuditLog.target_type)
+        .order_by(func.count(AuditLog.id).desc())
+    )
+    if not include_page_view:
+        stmt = stmt.where(AuditLog.action != "page.view")
+    rows = (await db.execute(stmt)).all()
+    await db.close()
+    items = [{"target_type": r[0], "count": r[1]} for r in rows if r[0]]
     return {"success": True, "items": items}
 
 
@@ -200,12 +247,12 @@ async def export_logs(
     db = await get_db().__anext__()
 
     stmt = select(AuditLog)
-    if not include_page_view:
+    if not include_page_view and not action:
         stmt = stmt.where(AuditLog.action != "page.view")
     if actor_loginid:
         stmt = stmt.where(AuditLog.actor_loginid == actor_loginid)
     if action:
-        stmt = stmt.where(AuditLog.action.like(f"{action}%"))
+        stmt = stmt.where(AuditLog.action == action)
     if target_type:
         stmt = stmt.where(AuditLog.target_type == target_type)
     if keyword:

@@ -183,6 +183,7 @@ export default {
     list:        (params) => request.get('/admin/audit-logs', { params }),
     actions:     () => request.get('/admin/audit-logs/actions'),
     actors:      () => request.get('/admin/audit-logs/actors'),
+    targetTypes: (params) => request.get('/admin/audit-logs/target-types', { params }),
     export:      (params) => request.get('/admin/audit-logs/export', { params, responseType: 'blob' }),
     record:      (data) => request.post('/admin/audit-logs/record', data),
   },

@@ -35,7 +35,10 @@
           </el-select>
         </el-form-item>
         <el-form-item label="目标类型">
-          <el-input v-model="filters.target_type" placeholder="如 rule/recording" clearable style="width: 180px" />
+          <el-select v-model="filters.target_type" placeholder="全部" clearable filterable style="width: 200px">
+            <el-option v-for="t in targetTypeOptions" :key="t.target_type"
+              :label="`${t.target_type} (${t.count})`" :value="t.target_type" />
+          </el-select>
         </el-form-item>
         <el-form-item label="时间范围">
           <el-date-picker v-model="filters.timeRange" type="datetimerange"
@@ -139,6 +142,7 @@ const pageSize = ref(20)
 
 const actorOptions = ref([])
 const actionOptions = ref([])
+const targetTypeOptions = ref([])
 
 const filters = reactive({
   actor_loginid: '',
@@ -205,12 +209,18 @@ async function loadList() {
 
 async function loadOptions() {
   try {
-    const [a, ac] = await Promise.all([
+    const [a, ac, tt] = await Promise.all([
       api.auditLog.actors(),
       api.auditLog.actions(),
+      api.auditLog.targetTypes({ include_page_view: !filters.writeOnly }),
     ])
     actorOptions.value = a.items || []
     actionOptions.value = ac.items || []
+    targetTypeOptions.value = tt.items || []
+    // 切换「只看写操作」后，原先选中的 page.view 独有类型可能已不在选项中 → 清空，避免查出空列表
+    if (filters.target_type && !targetTypeOptions.value.some(t => t.target_type === filters.target_type)) {
+      filters.target_type = ''
+    }
   } catch {
     /* 忽略选项失败，不影响列表 */
   }
@@ -258,6 +268,8 @@ async function handleExport() {
 }
 
 watch([page, pageSize], loadList)
+// 只看写操作开关会影响 target_type 的可选集合（page.view 独有类型），重新拉一次
+watch(() => filters.writeOnly, loadOptions)
 onMounted(() => { loadOptions(); loadList() })
 </script>
 
