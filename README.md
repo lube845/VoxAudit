@@ -2,8 +2,10 @@
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-面向催收与客服团队的通话质检工具。把一通录音传上来，系统会自动转成文字、按你设定的规则打分，
-并给出每一项的命中情况。不需要人工听录音、不需要手工填表。
+面向催收与客服团队的通话管理工具。把一通录音传上来，系统会自动转成文字、按你设定的规则打分，
+并给出每一项的命中情况。不需要人工听录音、不需要手工填表，对于录音的内容也可以进行解析提取出对应的重要信息，解放人工。
+需要使用或有相关问题可以联系：cubewwt@gmail.com
+
 
 ## 适合谁用
 
@@ -27,16 +29,16 @@
 ## 界面预览
 
 ### 数据概览
-![主页](docs/images/home.png)
+![主页](assets/screenshots/home.png)
 
 ### 规则管理
-![规则管理](docs/images/rules.png)
+![规则管理](assets/screenshots/rules.png)
 
 ### 录音管理
-![录音管理](docs/images/recording_list.png)
+![录音管理](assets/screenshots/recording_list.png)
 
 ### 录音详情
-![录音详情](docs/images/recording_details.png)
+![录音详情](assets/screenshots/recording_details.png)
 
 ## 开始使用
 
@@ -137,8 +139,6 @@ cd docker && docker-compose up -d --build
 ```
 
 > 重新部署前请修改 `docker/.env` 里的 `IMAGE_TAG`，否则会复用旧镜像、代码不生效。
-
-更多技术设计见 [docs/](docs/) 目录。
 
 ## License
 

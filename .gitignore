@@ -164,3 +164,6 @@ backend.zip
 login_background.jpg
 语音获取接口说明.xlsx
 录音请求.txt
+
+# 内部设计文档与单元测试报告，不入库（本地保留）
+/docs/
